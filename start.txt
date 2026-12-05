@@ -1,0 +1,7 @@
+python clone_voice.py \
+  --ref sandeepmahesh.wav \
+  --ref-text-file ref_text.txt \
+  --text "Okay, so... imagine you're walking through a busy shopping street. There are hundreds of signs, different colors, and, you know, all these different brands competing for your attention. But somehow... one particular logo catches your eye. Hmm... why does that happen? Well, it's actually quite interesting. Our brains are naturally drawn to things that are easy to understand. And, umm... the more complicated something is, the more effort it takes to process and remember. So, naturally, simplicity becomes really, really important in design. But here's the thing... Simplicity doesn't mean removing everything until there's nothing left." \
+  --language English \
+  --model ./Qwen3-TTS-12Hz-1.7B-Base \
+  --out output_clone_sandeep.wav

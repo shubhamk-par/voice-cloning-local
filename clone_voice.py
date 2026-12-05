@@ -19,6 +19,7 @@ from qwen_tts import Qwen3TTSModel
 def pick_device() -> tuple[str, torch.dtype, str]:
     """Prefer CUDA, then Apple MPS, otherwise CPU.
 
+
     Voice clone on Mac MPS needs float32 (float16 can produce NaN probabilities).
     """
     if torch.cuda.is_available():
