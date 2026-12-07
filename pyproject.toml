@@ -6,11 +6,31 @@ readme = "README.md"
 authors = [
     { name = "nainsi-par", email = "nency.suhagiya@parsolution.net" }
 ]
-requires-python = ">=3.13"
-dependencies = []
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "psycopg[binary]>=3.2.0",
+    "python-dotenv>=1.0.0",
+    "soundfile>=0.12.0",
+    "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+drive = [
+    "google-api-python-client>=2.150.0",
+    "google-auth>=2.35.0",
+]
+tts = [
+    "qwen-tts",
+    "torch",
+]
 
 [project.scripts]
 qwen3-tts = "qwen3_tts:main"
+qwen3-tts-mcp = "mcp_server.server:main"
+qwen3-tts-worker = "worker.tts_worker:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]

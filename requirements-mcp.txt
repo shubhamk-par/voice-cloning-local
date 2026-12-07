@@ -1,0 +1,11 @@
+mcp>=2.0.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+psycopg[binary]>=3.2.0
+python-dotenv>=1.0.0
+soundfile>=0.12.0
+numpy>=1.26.0
+# Optional: worker-side Google Drive upload fallback
+# google-api-python-client
+# google-auth
+# Worker also needs: qwen-tts, torch (install separately on the TTS machine)
