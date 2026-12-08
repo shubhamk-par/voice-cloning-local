@@ -11,44 +11,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from mcp_server import db
+from mcp_server.drive import describe_auth_config, maybe_upload_generation_wav
 from mcp_server.settings import get_settings
 from worker.engine import TTSEngine
-
-
-def _maybe_upload_to_drive(filename: str, audio: bytes, settings) -> tuple[str | None, str | None]:
-    if not settings.google_drive_upload:
-        return None, None
-    if not settings.google_service_account_json:
-        print("GOOGLE_DRIVE_UPLOAD=1 but GOOGLE_SERVICE_ACCOUNT_JSON is unset; skipping upload.")
-        return None, None
-    if not settings.gdrive_folder_id:
-        print("GOOGLE_DRIVE_UPLOAD=1 but GDRIVE_FOLDER_ID is unset; skipping upload.")
-        return None, None
-
-    try:
-        from google.oauth2 import service_account
-        from googleapiclient.discovery import build
-        from googleapiclient.http import MediaInMemoryUpload
-    except ImportError:
-        print("google-api-python-client not installed; skipping Drive upload.")
-        return None, None
-
-    creds = service_account.Credentials.from_service_account_file(
-        settings.google_service_account_json,
-        scopes=["https://www.googleapis.com/auth/drive.file"],
-    )
-    service = build("drive", "v3", credentials=creds, cache_discovery=False)
-    media = MediaInMemoryUpload(audio, mimetype="audio/wav", resumable=False)
-    meta = {
-        "name": filename,
-        "parents": [settings.gdrive_folder_id],
-    }
-    created = (
-        service.files()
-        .create(body=meta, media_body=media, fields="id, webViewLink")
-        .execute()
-    )
-    return created.get("id"), created.get("webViewLink")
 
 
 def _filename_for(job: dict, voice_name: str) -> str:
@@ -79,7 +44,26 @@ def process_job(engine: TTSEngine, job: dict, settings) -> None:
             progress_cb=on_progress,
         )
         filename = _filename_for(job, voice["name"])
-        drive_id, drive_link = _maybe_upload_to_drive(filename, audio, settings)
+
+        drive_id: str | None = None
+        drive_link: str | None = None
+        drive_error: str | None = None
+        if settings.google_drive_upload:
+            print(f"Uploading {filename} to Google Drive folder {settings.gdrive_folder_id}...")
+            try:
+                drive_id, drive_link = maybe_upload_generation_wav(
+                    filename=filename,
+                    audio=audio,
+                    google_drive_upload=True,
+                    gdrive_folder_id=settings.gdrive_folder_id,
+                    google_oauth_token_path=settings.google_oauth_token_path,
+                    google_service_account_json=settings.google_service_account_json,
+                )
+            except Exception as exc:  # noqa: BLE001
+                # Keep the WAV in Postgres even if Drive upload fails.
+                drive_error = f"{type(exc).__name__}: {exc}"
+                print(f"Drive upload failed for {generation_id}: {drive_error}")
+
         db.complete_generation(
             generation_id,
             output_audio=audio,
@@ -87,9 +71,23 @@ def process_job(engine: TTSEngine, job: dict, settings) -> None:
             drive_file_id=drive_id,
             drive_web_link=drive_link,
         )
+        if drive_error:
+            # Surface upload failure without wiping completed audio.
+            with db.db_conn() as conn:
+                conn.execute(
+                    """
+                    UPDATE generations
+                    SET error = %s, updated_at = NOW()
+                    WHERE id = %s
+                    """,
+                    (f"Drive upload failed: {drive_error}", str(generation_id)),
+                )
+
         print(f"Completed {generation_id} -> {filename} ({len(audio)} bytes)")
         if drive_link:
             print(f"Drive link: {drive_link}")
+        elif settings.google_drive_upload:
+            print("WARNING: completed without drive_web_link; Claude will not get a Drive URL.")
     except Exception as exc:  # noqa: BLE001
         print(f"Failed {generation_id}: {exc}")
         db.fail_generation(generation_id, f"{type(exc).__name__}: {exc}")
@@ -98,6 +96,14 @@ def process_job(engine: TTSEngine, job: dict, settings) -> None:
 def main() -> None:
     settings = get_settings()
     db.init_schema()
+    if settings.google_drive_upload:
+        auth = describe_auth_config(
+            oauth_token_path=settings.google_oauth_token_path,
+            service_account_json=settings.google_service_account_json,
+        )
+        print(f"Drive upload: ON -> folder={settings.gdrive_folder_id} auth={auth}")
+    else:
+        print("Drive upload: OFF")
     engine = TTSEngine(settings.model_path)
     print(f"Worker polling every {settings.poll_interval_sec}s...")
     while True:

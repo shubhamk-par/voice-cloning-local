@@ -23,8 +23,9 @@ mcp = _Server(
     version="0.1.0",
     instructions=(
         "Voice clone and humanized speech generation. "
-        "Use list_voices, generate_humanized_speech, get_generation_status, "
-        "then upload the WAV to Google Drive via the Drive connector."
+        "Use list_voices, generate_humanized_speech / generate_speech, then poll "
+        "get_generation_status. When status is completed, return drive_web_link to the user. "
+        "Do not download the WAV if drive_web_link is present — the worker already uploaded it."
     ),
 )
 
@@ -34,22 +35,47 @@ def _drive_handoff(generation: dict[str, Any]) -> dict[str, Any]:
     folder = settings.gdrive_folder_name
     folder_id = settings.gdrive_folder_id
     audio_url = f"{settings.public_base_url}/files/{generation['id']}"
-    instructions = (
-        "After generation completes, use the Google Drive connector to upload this WAV "
-        f"into folder '{folder}'"
-        + (f" (folder id: {folder_id})" if folder_id else "")
-        + f" as '{filename}'. Prefer download_generation_audio for files under 15MB; "
-        "otherwise open audio_url or use drive_web_link if the worker already uploaded."
-    )
+    status = generation.get("status")
+    drive_link = generation.get("drive_web_link")
+    worker_uploads = settings.google_drive_upload
+
+    if status == "completed" and drive_link:
+        instructions = (
+            "Audio is already on Google Drive. Return drive_web_link to the user. "
+            "Do NOT call download_generation_audio or the Drive connector upload tools."
+        )
+        next_action = "return_drive_web_link"
+    elif status == "completed" and worker_uploads:
+        instructions = (
+            "Generation completed but drive_web_link is missing. "
+            "Tell the user the worker Drive upload failed; do not try to download large WAVs "
+            "through MCP. Operator can run: python upload_generations_to_drive.py"
+        )
+        next_action = "report_missing_drive_link"
+    elif status == "completed":
+        instructions = (
+            "Worker Drive upload is disabled. Prefer asking the operator to enable "
+            "GOOGLE_DRIVE_UPLOAD=1. Only use download_generation_audio for small files."
+        )
+        next_action = "fallback_download_or_operator_upload"
+    else:
+        instructions = (
+            "Poll get_generation_status until status=completed. "
+            "When ready, return drive_web_link (worker uploads automatically when enabled)."
+        )
+        next_action = "poll_status"
+
     return {
-        "audio_url": audio_url if generation["status"] == "completed" else None,
-        "filename": filename if generation["status"] == "completed" else None,
+        "audio_url": audio_url if status == "completed" else None,
+        "filename": filename if status == "completed" else None,
         "mime_type": "audio/wav",
         "suggested_drive_folder": folder,
         "suggested_drive_folder_id": folder_id,
+        "worker_drive_upload_enabled": worker_uploads,
         "drive_upload_instructions": instructions,
+        "next_action": next_action,
         "drive_file_id": generation.get("drive_file_id"),
-        "drive_web_link": generation.get("drive_web_link"),
+        "drive_web_link": drive_link,
     }
 
 
@@ -132,7 +158,10 @@ def generate_humanized_speech(
     return {
         "generation_id": generation["id"],
         "status": generation["status"],
-        "message": "Queued. Poll get_generation_status until completed, then save to Google Drive.",
+        "message": (
+            "Queued. Poll get_generation_status until completed, then return drive_web_link. "
+            "Do not download the WAV when drive_web_link is present."
+        ),
         **_drive_handoff(generation),
     }
 
@@ -171,28 +200,45 @@ def generate_speech(
     return {
         "generation_id": generation["id"],
         "status": generation["status"],
-        "message": "Queued. Poll get_generation_status until completed.",
+        "message": (
+            "Queued. Poll get_generation_status until completed, then return drive_web_link."
+        ),
         **_drive_handoff(generation),
     }
 
 
 @mcp.tool()
 def get_generation_status(generation_id: str) -> dict[str, Any]:
-    """Get generation status, progress, and Google Drive handoff fields."""
+    """
+    Get generation status/progress.
+
+    When completed, prefer returning drive_web_link to the user.
+    Do not download audio if drive_web_link is already set.
+    """
     generation = db.get_generation(generation_id)
     if not generation:
         raise ValueError(f"Generation not found: {generation_id}")
+    handoff = _drive_handoff(generation)
+    message = handoff["drive_upload_instructions"]
+    if generation["status"] == "completed" and generation.get("drive_web_link"):
+        message = (
+            f"Completed. Google Drive link ready: {generation['drive_web_link']}. "
+            "Return this link to the user now."
+        )
     return {
         "generation": generation,
-        **_drive_handoff(generation),
+        "message": message,
+        **handoff,
     }
 
 
 @mcp.tool()
 def download_generation_audio(generation_id: str) -> dict[str, Any]:
     """
-    Download completed audio as base64 when under size limit; otherwise return audio_url only.
-    Use this before uploading via the Google Drive connector.
+    Download completed audio as base64 when under size limit.
+
+    Prefer get_generation_status → drive_web_link instead. Only use this as a fallback
+    when the worker did not upload to Drive and the file is small enough.
     """
     row = db.get_generation_audio(generation_id)
     if not row:
@@ -204,6 +250,21 @@ def download_generation_audio(generation_id: str) -> dict[str, Any]:
     filename = row["output_filename"] or f"{generation_id}.wav"
     audio = row["output_audio"]
     handoff = _drive_handoff({**generation, "output_filename": filename, "status": "completed"})
+
+    if generation.get("drive_web_link"):
+        return {
+            "generation_id": generation_id,
+            "filename": filename,
+            "mime_type": "audio/wav",
+            "encoding": None,
+            "size_bytes": len(audio),
+            "audio_base64": None,
+            "message": (
+                "drive_web_link already exists. Return that link to the user; "
+                "do not download or re-upload the WAV."
+            ),
+            **handoff,
+        }
 
     if len(audio) <= settings.max_base64_bytes:
         return {
@@ -225,7 +286,8 @@ def download_generation_audio(generation_id: str) -> dict[str, Any]:
         "audio_base64": None,
         "message": (
             f"Audio is {len(audio)} bytes which exceeds the base64 tool limit "
-            f"({settings.max_base64_bytes}). Use audio_url or drive_web_link instead."
+            f"({settings.max_base64_bytes}). Use drive_web_link or run "
+            "upload_generations_to_drive.py on the server."
         ),
         **handoff,
     }
@@ -266,8 +328,9 @@ def humanize_script_plan() -> dict[str, Any]:
         "notes": [
             "Claude should rewrite the user script into natural spoken segments first.",
             "Then call list_voices, generate_humanized_speech, poll get_generation_status.",
-            "Finally upload the WAV to Google Drive using the Drive connector.",
+            "When completed, return drive_web_link (worker uploads to Drive automatically).",
         ],
+        "worker_drive_upload_enabled": settings.google_drive_upload,
     }
 
 

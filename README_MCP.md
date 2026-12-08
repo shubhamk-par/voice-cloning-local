@@ -71,16 +71,14 @@ Both machines need the same `DATABASE_URL` in `.env`.
 
 ## 5. Typical Claude prompt
 
-> Humanize this script, generate audio with my authorized voice, poll until complete, then upload the WAV into Google Drive folder **Voice Cloning Outputs**.
+> Humanize this script, generate audio with my authorized voice, poll until complete, then return the Google Drive link.
 
 Claude should:
 
 1. `list_voices`
 2. `generate_humanized_speech` (or `generate_speech`)
 3. Poll `get_generation_status`
-4. `download_generation_audio` (if small enough)
-5. Upload via Google Drive connector
-6. Return the Drive link
+4. Return `drive_web_link` (worker already uploaded the WAV)
 
 ## MCP tools
 
@@ -90,12 +88,18 @@ Claude should:
 | `register_voice` | Add voice (base64 ref audio + transcript) |
 | `generate_humanized_speech` | Queue segmented humanized job |
 | `generate_speech` | Queue simple text job |
-| `get_generation_status` | Status + Drive handoff fields |
-| `download_generation_audio` | Base64 WAV (≤15MB) or URL |
+| `get_generation_status` | Status + `drive_web_link` when ready |
+| `download_generation_audio` | Fallback only (prefer Drive link) |
 | `humanize_script_plan` | Segment schema helper |
 
 ## Notes
 
 - Claude.ai cannot reach private LAN IPs; a public HTTPS tunnel is required.
-- Custom MCP servers do **not** support Anthropic’s automatic “send file to app” bridge — Drive upload is a second connector step (handled by the skill).
-- Optional: set `GOOGLE_DRIVE_UPLOAD=1`, `GDRIVE_FOLDER_ID`, and `GOOGLE_SERVICE_ACCOUNT_JSON` so the worker uploads large files itself and fills `drive_web_link`.
+- Set `GOOGLE_DRIVE_UPLOAD=1` and `GDRIVE_FOLDER_ID` so the worker uploads on completion and fills `drive_web_link`.
+- **Preferred auth: OAuth (My Drive works)**
+  1. Enable Google Drive API
+  2. Create OAuth client → Desktop app → download JSON as `google_oauth_client_secrets.json`
+  3. Set `GOOGLE_OAUTH_CLIENT_SECRETS` / `GOOGLE_OAUTH_TOKEN_PATH` in `.env`
+  4. Run `python authorize_google_drive.py` once (saves refresh token)
+- Optional fallback: service account + **Shared drive** only (My Drive fails with `storageQuotaExceeded`)
+- Backfill older jobs with: `python upload_generations_to_drive.py`

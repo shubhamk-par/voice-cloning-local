@@ -3,3 +3,13 @@
 /*.wav
 /env
 /.env
+**/__pycache__/
+*.pyc
+/hevnu-505115-1c2fa518bd15.json
+hevnu-505115-1c2fa518bd15.json
+/google_oauth_client_secrets.json
+/google_drive_token.json
+google_oauth_client_secrets.json
+google_drive_token.json
+*-service-account*.json
+**/credentials*.json

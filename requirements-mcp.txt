@@ -5,7 +5,8 @@ psycopg[binary]>=3.2.0
 python-dotenv>=1.0.0
 soundfile>=0.12.0
 numpy>=1.26.0
-# Optional: worker-side Google Drive upload fallback
-# google-api-python-client
-# google-auth
+# Required when GOOGLE_DRIVE_UPLOAD=1 (worker uploads WAV and returns drive_web_link)
+google-api-python-client>=2.150.0
+google-auth>=2.35.0
+google-auth-oauthlib>=1.2.0
 # Worker also needs: qwen-tts, torch (install separately on the TTS machine)

@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from mcp_server.drive import resolve_path
+
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 
@@ -23,6 +25,8 @@ class Settings:
     gdrive_folder_name: str
     gdrive_folder_id: str | None
     google_drive_upload: bool
+    google_oauth_client_secrets: str | None
+    google_oauth_token_path: str | None
     google_service_account_json: str | None
 
 
@@ -34,6 +38,13 @@ def get_settings() -> Settings:
     mcp_api_key = os.getenv("MCP_API_KEY", "").strip()
     if not mcp_api_key:
         raise RuntimeError("MCP_API_KEY is required. Set it in .env")
+
+    oauth_secrets = resolve_path(os.getenv("GOOGLE_OAUTH_CLIENT_SECRETS") or None, ROOT)
+    oauth_token = resolve_path(
+        os.getenv("GOOGLE_OAUTH_TOKEN_PATH") or "google_drive_token.json",
+        ROOT,
+    )
+    sa_json = resolve_path(os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON") or None, ROOT)
 
     return Settings(
         database_url=database_url,
@@ -47,5 +58,7 @@ def get_settings() -> Settings:
         gdrive_folder_name=os.getenv("GDRIVE_FOLDER_NAME", "Voice Cloning Outputs"),
         gdrive_folder_id=os.getenv("GDRIVE_FOLDER_ID") or None,
         google_drive_upload=os.getenv("GOOGLE_DRIVE_UPLOAD", "0") == "1",
-        google_service_account_json=os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON") or None,
+        google_oauth_client_secrets=str(oauth_secrets) if oauth_secrets else None,
+        google_oauth_token_path=str(oauth_token) if oauth_token else None,
+        google_service_account_json=str(sa_json) if sa_json else None,
     )
